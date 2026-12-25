@@ -7,7 +7,7 @@ from homeassistant.const import CONF_HOST
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from jura_connect import load_profile
 
-from .const import CONF_PIN, CONF_TOKEN, CONF_PROFILE, STATUS_INTERVAL, STATS_INTERVAL
+from .const import CONF_PIN, CONF_TOKEN, CONF_PROFILE, STATUS_INTERVAL, STATS_INTERVAL, STATS_RETRY_INTERVAL
 from .protocol import AuthError, poll_status, read_statistics
 
 
@@ -34,7 +34,7 @@ class StatusCoordinator(DataUpdateCoordinator):
 class StatsCoordinator(DataUpdateCoordinator):
     def __init__(self, hass, entry, profile, status):
         super().__init__(hass, _LOGGER, config_entry=entry,
-                         name="Jura statistics", update_interval=STATS_INTERVAL)
+                         name="Jura statistics", update_interval=STATS_RETRY_INTERVAL)
         self.entry = entry
         self.profile = profile
         self.status = status
@@ -46,12 +46,19 @@ class StatsCoordinator(DataUpdateCoordinator):
             if live.profile_code != self.entry.data[CONF_PROFILE]:
                 raise UpdateFailed("Jura model at configured IP changed")
             if live.running or live.state in ("heating", "rinsing"):
+                # V2 still reports wifi_configuration immediately after pairing.
+                # Retry shortly instead of leaving counters empty for 10 minutes.
+                self.update_interval = STATS_RETRY_INTERVAL
                 return self.data or {}
-            return await self.hass.async_add_executor_job(
+            result = await self.hass.async_add_executor_job(
                 read_statistics, self.entry.data[CONF_HOST], self.entry.data[CONF_PIN],
                 self.entry.data[CONF_TOKEN], self.profile,
             )
+            self.update_interval = STATS_INTERVAL
+            return result
         except AuthError:
+            # Credentials refused: avoid rapid auth retries.
+            self.update_interval = STATS_INTERVAL
             raise UpdateFailed("Jura pairing rejected (close J.O.E. or re-add the integration)") from None
         except (OSError, ValueError, RuntimeError):
             raise UpdateFailed("Jura statistics unavailable") from None

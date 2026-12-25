@@ -53,6 +53,8 @@ async def main():
         assert bad["errors"] == {"host":"invalid_ip"}, bad["errors"]
         progress = await flow.async_configure(first["flow_id"], {"host":"127.0.0.1", "pin":"1234"})
         assert progress["type"] is FlowResultType.SHOW_PROGRESS, progress["type"]
+        # A real V2 module remains in Wi-Fi configuration after pairing succeeds.
+        frame[0] = packet(bytes.fromhex("EF00") + bytes(14), idle=False)
         for _ in range(50):
             await asyncio.sleep(.2)
             result = await flow.async_configure(first["flow_id"])
@@ -71,7 +73,19 @@ async def main():
             matching = [s for name,s in values.items() if name.endswith(label)]
             assert len(matching) == 1, (label, [(x.entity_id,x.state) for x in matching],list(values))
             return matching[0].state
-        assert state("Total drinks") == "45"
+        assert state("Total drinks") == "unavailable"
+        assert state("Machine status") == "wifi_configuration"
+        assert not any(raw.decode("ascii").strip().startswith(("@TG:", "@TR:")) for raw in sim.sent_commands)
+        assert entry.runtime_data.statistics.update_interval.total_seconds() == 15, "Busy startup must schedule a prompt retry"
+        frame[0] = packet(bytes.fromhex("000400000c000020"))
+        # Do not manually reload or refresh: the scheduled retry must read counters.
+        for _ in range(100):
+            await asyncio.sleep(.2)
+            values = {s.attributes.get("friendly_name", ""):s for s in hass.states.async_all()}
+            if state("Total drinks") == "45":
+                break
+        assert state("Total drinks") == "45", "No automatic statistics after pairing ended"
+        assert entry.runtime_data.statistics.update_interval.total_seconds() == 600
         assert state("Cleaning due") == "40"
         assert state("Filter replacement due") == "unavailable"
         assert state("Espresso count") == "28"

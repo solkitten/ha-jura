@@ -7,7 +7,7 @@ A small local, **read-only** custom integration for the JURA Wi-Fi Connect V2 pr
 3. Enter the reserved IPv4 address and the existing J.O.E. setup PIN. Switch the Jura on, close J.O.E., and confirm the pairing prompt on the coffee machine within 90 seconds. PIN and pairing token are stored by HA in its normal config entry; protect HA backups.
 4. Open the created device, select the available sensors and add gauge/history/statistic cards. A maintenance value of 100% indicates service due, 0% just serviced; missing/not applicable values are unavailable, not zero.
 
-Local firewall: allow HA → Jura TCP/UDP 51515 and associated return traffic only. No port forwarding. Live UDP refresh 5s; maintenance/product statistics 10 minutes, skipping TCP reads while the machine is preparing a product. While a product runs the device reports progress instead of idle alert flags; unavailable flags are intentional. The module may be offline when the machine is off; values then become unavailable.
+Local firewall: allow HA → Jura TCP/UDP 51515 and associated return traffic only. No port forwarding. Live UDP refresh 5s; maintenance/product statistics 10 minutes, skipping TCP reads while the machine is preparing a product or finishing Wi-Fi configuration. If the machine is busy, statistics retry after 15 seconds and resume the normal interval after a successful read. While a product runs the device reports progress instead of idle alert flags; unavailable flags are intentional. The module may be offline when the machine is off; values then become unavailable.
 
 ## Entities
 - Machine status, current drink or process, progress (%), running and coffee preparing.
