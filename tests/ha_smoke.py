@@ -1,5 +1,6 @@
 """Run in isolated Linux HA 2026.12+ with jura-connect installed."""
 import asyncio
+import json
 import pathlib
 import shutil
 import socket
@@ -29,6 +30,8 @@ async def main():
     udp.settimeout(0.2)
     stop = threading.Event()
     frame = [packet(bytes.fromhex("000400000c000020"))]
+    online = threading.Event()
+    online.set()
     def udp_loop():
         while not stop.is_set():
             try:
@@ -36,7 +39,8 @@ async def main():
             except TimeoutError:
                 continue
             assert payload == bytes.fromhex("0010A5F37F000001") + bytes(8)
-            udp.sendto(frame[0], addr)
+            if online.is_set():
+                udp.sendto(frame[0], addr)
     thread = threading.Thread(target=udp_loop, daemon=True)
     thread.start()
     hass = HomeAssistant(str(config_dir))
@@ -150,7 +154,55 @@ async def main():
         await change(0x3e, 3)
         await change()
         assert delivered == ["Started: Espresso", "Finished: Espresso", "Started: Descaling", "Finished: Descaling"], delivered
-        print(f"PASS: HA flow, {len(values)} states, read-only counters, retry, operation events and four selected notifications")
+        values = {s.attributes.get("friendly_name", ""):s for s in hass.states.async_all()}
+        last_read = state("Statistics last read")
+        assert last_read not in ("unknown", "unavailable")
+        cached = json.loads((config_dir / ".storage" / f"ha_jura.{entry.entry_id}.statistics").read_text())
+        assert cached["data"]["values"]["drinks_total"] == 45
+        assert set(cached["data"]) == {"values", "last_read"}
+        # Power off: no UDP reply and no TCP statistics read is possible.
+        online.clear()
+        before = len(sim.sent_commands)
+        await entry.runtime_data.status.async_refresh()
+        await entry.runtime_data.statistics.async_refresh()
+        await hass.async_block_till_done()
+        values = {s.attributes.get("friendly_name", ""):s for s in hass.states.async_all()}
+        assert state("Total drinks") == "45", "Statistics disappeared when Jura went offline"
+        assert state("Cleaning due") == "40"
+        assert state("Espresso count") == "28"
+        assert state("Filter replacement due") == "unavailable"
+        assert state("Machine status") == "offline"
+        assert state("Connected") == "off"
+        assert state("Statistics last read") == last_read
+        assert state("Current operation") == "unavailable"
+        assert state("Coffee preparing") == "unavailable"
+        assert len(sim.sent_commands) == before
+        # The integration must load from durable storage even while powered off.
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        values = {s.attributes.get("friendly_name", ""):s for s in hass.states.async_all()}
+        assert state("Total drinks") == "45", "Cached statistics lost on offline reload"
+        assert state("Cleaning due") == "40"
+        assert state("Machine status") == "offline"
+        assert state("Connected") == "off"
+        assert state("Statistics last read") == last_read
+        assert len(sim.sent_commands) == before
+        # Power on. A status refresh must restore live data, and statistics
+        # should refresh promptly instead of waiting for the normal ten minutes.
+        online.set()
+        await entry.runtime_data.status.async_refresh()
+        for _ in range(100):
+            await asyncio.sleep(.2)
+            if len(sim.sent_commands) > before and entry.runtime_data.statistics.last_update_success:
+                break
+        await hass.async_block_till_done()
+        values = {s.attributes.get("friendly_name", ""):s for s in hass.states.async_all()}
+        assert state("Connected") == "on"
+        assert state("Machine status") == "ready"
+        assert state("Total drinks") == "45"
+        assert len(sim.sent_commands) > before, "No statistics refresh on reconnection"
+        assert delivered == ["Started: Espresso", "Finished: Espresso", "Started: Descaling", "Finished: Descaling"], delivered
+        print(f"PASS: HA flow, {len(values)} states, read-only counters, retry, notifications, durable offline cache and reconnection")
         assert await hass.config_entries.async_unload(entry.entry_id)
     finally:
         await hass.async_stop(force=True)

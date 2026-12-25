@@ -1,19 +1,39 @@
 """Jura Monitor."""
+from homeassistant.core import callback
+from homeassistant.helpers.storage import Store
+
 from .const import PLATFORMS
-from .coordinator import make_runtime
+from .coordinator import make_runtime, statistics_storage_key
 from .notifications import attach_operation_monitor
 
 
 async def async_setup_entry(hass, entry):
     runtime = await make_runtime(hass, entry)
     entry.runtime_data = runtime
-    await runtime.status.async_config_entry_first_refresh()
+    # A powered-off machine is normal; load cached entities without waiting
+    # for the appliance to become reachable.
+    await runtime.status.async_refresh()
     # Status remains useful even if the single-session TCP channel is busy.
     await runtime.statistics.async_refresh()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     attach_operation_monitor(hass, entry, runtime.status)
+    was_online = runtime.status.last_update_success
+
+    @callback
+    def refresh_after_reconnect():
+        nonlocal was_online
+        online = runtime.status.last_update_success
+        if online and not was_online:
+            hass.async_create_task(runtime.statistics.async_request_refresh())
+        was_online = online
+
+    entry.async_on_unload(runtime.status.async_add_listener(refresh_after_reconnect))
     return True
 
 
 async def async_unload_entry(hass, entry):
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass, entry):
+    await Store(hass, 1, statistics_storage_key(entry)).async_remove()

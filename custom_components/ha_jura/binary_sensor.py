@@ -3,6 +3,22 @@ from homeassistant.components.binary_sensor import BinarySensorEntity, BinarySen
 from .entity import JuraEntity, label
 
 
+class ConnectivitySensor(JuraEntity, BinarySensorEntity):
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_available = True
+
+    def __init__(self, coordinator, entry):
+        super().__init__(coordinator, entry, "connected", "Connected")
+
+    @property
+    def available(self):
+        return True
+
+    @property
+    def is_on(self):
+        return self.coordinator.last_update_success
+
+
 class ActivitySensor(JuraEntity, BinarySensorEntity):
     def __init__(self, coordinator, entry, key, name):
         super().__init__(coordinator, entry, key, name)
@@ -30,6 +46,7 @@ class AlertSensor(JuraEntity, BinarySensorEntity):
 async def async_setup_entry(hass, entry, async_add_entities):
     status = entry.runtime_data.status
     async_add_entities([
+        ConnectivitySensor(status, entry),
         ActivitySensor(status, entry, "running", "Machine running"),
         ActivitySensor(status, entry, "coffee_preparing", "Coffee preparing"),
         *[AlertSensor(status, entry, alert.name, alert.severity)

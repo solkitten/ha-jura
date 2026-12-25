@@ -1,5 +1,5 @@
 """Read-only numerical and text sensors."""
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import PERCENTAGE
 from homeassistant.core import callback
 
@@ -24,7 +24,13 @@ class StatusSensor(JuraEntity, SensorEntity):
         else:
             self._attr_icon = "mdi:coffee-maker"
     @property
+    def available(self):
+        return self.key == "state" or super().available
+
+    @property
     def native_value(self):
+        if not self.coordinator.last_update_success:
+            return "offline" if self.key == "state" else None
         status = self.coordinator.data
         if self.key == "subject" and status is not None:
             if status.subject:
@@ -35,7 +41,7 @@ class StatusSensor(JuraEntity, SensorEntity):
         return getattr(status, self.key, None)
     @property
     def extra_state_attributes(self):
-        if self.key != "state" or self.coordinator.data is None:
+        if self.key != "state" or not self.coordinator.last_update_success or self.coordinator.data is None:
             return None
         value = self.coordinator.data
         return {"active_alerts": value.alerts, "errors": value.errors,
@@ -60,11 +66,26 @@ class StatisticSensor(JuraEntity, SensorEntity):
 
     @property
     def available(self):
-        return super().available and self.native_value is not None
+        return self.native_value is not None
 
     @property
     def native_value(self):
         return (self.coordinator.data or {}).get(self.key)
+
+
+class StatisticsTimestampSensor(JuraEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, coordinator, entry):
+        super().__init__(coordinator, entry, "statistics_last_read", "Statistics last read")
+
+    @property
+    def available(self):
+        return self.native_value is not None
+
+    @property
+    def native_value(self):
+        return self.coordinator.last_read
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -75,6 +96,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         StatusSensor(status, entry, "state", "Machine status"),
         StatusSensor(status, entry, "subject", "Current operation"),
         StatusSensor(status, entry, "progress", "Current progress"),
+        StatisticsTimestampSensor(stats, entry),
     ])
     labels = {"drinks_total": "Total drinks"}
     for kind in profile.maintenance_percent_fields:
