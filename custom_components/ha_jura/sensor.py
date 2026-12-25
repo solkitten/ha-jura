@@ -1,0 +1,90 @@
+"""Read-only numerical and text sensors."""
+from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.const import PERCENTAGE
+from homeassistant.core import callback
+
+from .entity import JuraEntity, label
+
+MAINT_LABELS = {
+    "cleaning": "Cleaning", "descale": "Descaling", "filter_change": "Filter replacement",
+    "cappu_rinse": "Milk system rinses", "coffee_rinse": "Coffee system rinses",
+    "cappu_clean": "Milk system cleaning",
+}
+
+
+class StatusSensor(JuraEntity, SensorEntity):
+    def __init__(self, coordinator, entry, key, name):
+        super().__init__(coordinator, entry, key, name)
+        self.key = key
+        if key == "progress":
+            self._attr_native_unit_of_measurement = PERCENTAGE
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+            self._attr_icon = "mdi:progress-clock"
+        else:
+            self._attr_icon = "mdi:coffee-maker"
+    @property
+    def native_value(self):
+        return getattr(self.coordinator.data, self.key, None)
+    @property
+    def extra_state_attributes(self):
+        if self.key != "state" or self.coordinator.data is None:
+            return None
+        value = self.coordinator.data
+        return {"active_alerts": value.alerts, "errors": value.errors,
+                "maintenance_reminders": value.reminders, "article_number": value.article}
+
+
+class StatisticSensor(JuraEntity, SensorEntity):
+    def __init__(self, coordinator, entry, key, name):
+        super().__init__(coordinator, entry, key, name)
+        self.key = key
+        if key.endswith("_percent"):
+            self._attr_native_unit_of_measurement = PERCENTAGE
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+            self._attr_icon = "mdi:chart-donut"
+        elif key.startswith("drink_") or key == "drinks_total" or key.startswith("special_"):
+            self._attr_state_class = SensorStateClass.TOTAL_INCREASING
+            self._attr_icon = "mdi:coffee"
+        else:
+            # Service counters' reset behavior is not established on every firmware.
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+            self._attr_icon = "mdi:counter"
+
+    @property
+    def available(self):
+        return super().available and self.native_value is not None
+
+    @property
+    def native_value(self):
+        return (self.coordinator.data or {}).get(self.key)
+
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    status = entry.runtime_data.status
+    stats = entry.runtime_data.statistics
+    profile = stats.profile
+    async_add_entities([
+        StatusSensor(status, entry, "state", "Machine status"),
+        StatusSensor(status, entry, "subject", "Current drink or process"),
+        StatusSensor(status, entry, "progress", "Current progress"),
+    ])
+    labels = {"drinks_total": "Total drinks"}
+    for kind in profile.maintenance_percent_fields:
+        labels[f"maintenance_{kind}_percent"] = f"{MAINT_LABELS.get(kind, label(kind))} due"
+    for kind in profile.maintenance_counter_fields:
+        labels[f"maintenance_{kind}_cycles"] = f"{MAINT_LABELS.get(kind, label(kind))} cycles"
+    for code, product in profile.product_by_code.items():
+        labels[f"drink_{code:02X}"] = f"{label(product.name)} count"
+    known = set()
+
+    @callback
+    def add_new_sensors():
+        # Include every slot actually reported, even if the catalogue lacks a name.
+        all_keys = labels.keys() | (stats.data or {}).keys()
+        new = sorted(all_keys - known)
+        if new:
+            known.update(new)
+            async_add_entities([StatisticSensor(stats, entry, key, labels.get(key, label(key.replace("special_named_", "special_")))) for key in new])
+
+    add_new_sensors()
+    entry.async_on_unload(stats.async_add_listener(add_new_sensors))

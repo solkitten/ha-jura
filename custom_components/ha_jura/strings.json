@@ -1,0 +1,29 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect JURA coffee machine",
+        "description": "Enter the machine's reserved IPv4 address and existing J.O.E. setup PIN. Switch the machine on and close J.O.E. first.",
+        "data": {
+          "host": "IP address",
+          "pin": "Setup PIN"
+        }
+      }
+    },
+    "progress": {
+      "confirm_on_machine": "Confirm the pairing request on the JURA display (within 90 seconds)."
+    },
+    "error": {
+      "invalid_ip": "Enter a valid IPv4 address.",
+      "invalid_pin": "Enter the numeric setup PIN.",
+      "cannot_connect": "Could not communicate with the coffee machine.",
+      "unsupported": "The device did not return a supported JURA Wi-Fi V2 response.",
+      "machine_busy": "Wait until the machine is idle.",
+      "invalid_auth": "Pairing rejected. Check your PIN and confirm on the machine.",
+      "pairing_timeout": "Pairing was not confirmed in time."
+    },
+    "abort": {
+      "already_configured": "This IP address is already configured."
+    }
+  }
+}

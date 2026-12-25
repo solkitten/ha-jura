@@ -1,0 +1,38 @@
+# Jura Monitor — Home Assistant
+A small local, **read-only** custom integration for the JURA Wi-Fi Connect V2 protocol, designed for E8 (ED), model EF1120, module TT237W V08.27. No firmware changes, cloud, brew buttons, services, configuration writes or maintenance resets. The repository does not include credentials.
+
+## Installation
+1. Copy the directory `custom_components/ha_jura` into the Home Assistant configuration directory's `custom_components` folder. Home Assistant installs the pinned Python dependency `jura-connect==0.16.1` from PyPI. Alternatively add this repository to HACS after publishing it to your own GitHub.
+2. Restart HA. Go to **Settings → Devices & services → Add integration → Jura Monitor**.
+3. Enter the reserved IPv4 address and the existing J.O.E. setup PIN. Switch the Jura on, close J.O.E., and confirm the pairing prompt on the coffee machine within 90 seconds. PIN and pairing token are stored by HA in its normal config entry; protect HA backups.
+4. Open the created device, select the available sensors and add gauge/history/statistic cards. A maintenance value of 100% indicates service due, 0% just serviced; missing/not applicable values are unavailable, not zero.
+
+Local firewall: allow HA → Jura TCP/UDP 51515 and associated return traffic only. No port forwarding. Live UDP refresh 5s; maintenance/product statistics 10 minutes, skipping TCP reads while the machine is preparing a product. While a product runs the device reports progress instead of idle alert flags; unavailable flags are intentional. The module may be offline when the machine is off; values then become unavailable.
+
+## Entities
+- Machine status, current drink or process, progress (%), running and coffee preparing.
+- All profile-defined alert flags (water, beans, tray, grounds, filter, maintenance, etc.).
+- Maintenance due percentages and cycle counts.
+- Total drinks, per-product numeric counters and additional special counter slots that the machine actually reports.
+- Native HA numeric state classes allow gauges, history, and long-term statistics where the recorder supports them.
+
+## Notification example
+Use the actual entity ID (look up **Coffee preparing** on the device). Create a Home Assistant automation for an off → on transition. Replace the notification action with your actual phone's notify service:
+```yaml
+alias: Jura coffee preparation started
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.e8_ed_coffee_preparing
+    from: "off"
+    to: "on"
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      message: Coffee is being prepared.
+mode: single
+```
+For a completion notification, use a running on → off transition if you only want notification after an observed brew. This integration does not configure or send notifications itself.
+
+## Development
+Protocol tests: `python -m pip install jura-connect==0.16.1`, then `python -m unittest discover -s tests -v`. The tests use a local simulator and never command a real appliance. The separate Linux smoke test (`python -B tests/ha_smoke.py`, with Home Assistant 2026.12.3 and jura-connect installed) verifies the real HA flow, registered sensors, state changes during a simulated brew, and the absence of TCP requests during brewing.
+Sources: [Juras V2 protocol](https://github.com/kykc/juras/blob/master/PROTOCOL.md), [jura-connect](https://github.com/makefu/jura-connect), [Home Assistant config flows](https://developers.home-assistant.io/docs/config_entries_config_flow_handler/). Actual V2 UDP identity and status were validated on EF1120M V01.06; authenticated real-device reads require the owner's PIN and physical pairing confirmation. No data/control writes are implemented.

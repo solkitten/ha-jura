@@ -1,0 +1,4 @@
+# HA Jura — read-only
+Target: JURA E8 (ED), EF1120M V01.06 / TT237W V08.27. Manual IPv4 + setup PIN and physical pairing confirmation. No discovery scan or control entities.
+Use jura-connect 0.16.1 for framing, authentication and profile decoding. Unicast UDP/51515, validate source/header/article, 5-second status updates. Only authenticated short TCP reads of declared counter banks when idle, every 10 minutes; first poll on setup. Never subscribe to TCP status, lock the screen, change settings, brew, clean, reset, or alter firmware. Do not retry commands mid-brew.
+Plan: test UDP identity, idle/active status, invalid/truncated packets, PIN pairing, counters and command whitelist against simulator; implement protocol adapter; expose HA config flow, status and statistics coordinators with sensors and binary sensors; test actual HA setup with simulated UDP+TCP if feasible; document installation and automation, copy verified files to C:/Dev/ha-jura.

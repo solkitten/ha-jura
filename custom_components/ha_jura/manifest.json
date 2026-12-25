@@ -1,0 +1,13 @@
+{
+  "domain": "ha_jura",
+  "name": "Jura Monitor",
+  "version": "0.1.0",
+  "config_flow": true,
+  "documentation": "https://github.com/makefu/jura-connect",
+  "codeowners": [],
+  "iot_class": "local_polling",
+  "integration_type": "device",
+  "requirements": [
+    "jura-connect==0.16.1"
+  ]
+}
