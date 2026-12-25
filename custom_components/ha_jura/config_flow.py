@@ -9,14 +9,21 @@ except ImportError:
     import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_HOST
+from homeassistant.core import callback
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
 from .const import DOMAIN, CONF_PIN, CONF_TOKEN, CONF_PROFILE, CONF_MODEL, CONF_FIRMWARE, CONF_MODULE
 from .protocol import AuthError, InvalidPacket, PairingTimeout, pair, poll_status
+from .options_flow import JuraOptionsFlow
 
 
 class JuraConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return JuraOptionsFlow()
 
     def __init__(self):
         self._data = {}

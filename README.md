@@ -10,13 +10,17 @@ A small local, **read-only** custom integration for the JURA Wi-Fi Connect V2 pr
 Local firewall: allow HA → Jura TCP/UDP 51515 and associated return traffic only. No port forwarding. Live UDP refresh 5s; maintenance/product statistics 10 minutes, skipping TCP reads while the machine is preparing a product or finishing Wi-Fi configuration. If the machine is busy, statistics retry after 15 seconds and resume the normal interval after a successful read. While a product runs the device reports progress instead of idle alert flags; unavailable flags are intentional. The module may be offline when the machine is off; values then become unavailable.
 
 ## Entities
-- Machine status, current drink or process, progress (%), running and coffee preparing.
+- Machine status, current operation, progress (%), running and coffee preparing.
+- Native Operation events entity: operation_started, operation_finished (explicit successful completion), operation_ended (returned to idle without a confirmed completion). The event provides the operation name and drink/maintenance category.
 - All profile-defined alert flags (water, beans, tray, grounds, filter, maintenance, etc.).
 - Maintenance due percentages and cycle counts.
 - Total drinks, per-product numeric counters and additional special counter slots that the machine actually reports.
 - Native HA numeric state classes allow gauges, history, and long-term statistics where the recorder supports them.
 
-## Notification example
+## Notification setup (no YAML)
+Open **Settings → Devices & services → Jura Monitor → Configure**. Select a notification destination (Home Assistant persistent notification, a notify entity, or a registered mobile app), choose the drinks and maintenance procedures, and independently select start/end notifications. The default destination is disabled. Returning to idle without an explicit completion reports that the operation ended, not that it succeeded. Repeated completion frames do not send duplicates; losing the network connection does not generate an end notification.
+
+## Optional automation example
 Use the actual entity ID (look up **Coffee preparing** on the device). Create a Home Assistant automation for an off → on transition. Replace the notification action with your actual phone's notify service:
 ```yaml
 alias: Jura coffee preparation started
@@ -31,8 +35,8 @@ actions:
       message: Coffee is being prepared.
 mode: single
 ```
-For a completion notification, use a running on → off transition if you only want notification after an observed brew. This integration does not configure or send notifications itself.
+For advanced automations use the Operation events entity, or the `ha_jura_operation` event and filter its `operation` and `event_type` attributes. Direct notifications remain opt-in in the integration options; no automation is created automatically.
 
 ## Development
-Protocol tests: `python -m pip install jura-connect==0.16.1`, then `python -m unittest discover -s tests -v`. The tests use a local simulator and never command a real appliance. The separate Linux smoke test (`python -B tests/ha_smoke.py`, with Home Assistant 2026.12.3 and jura-connect installed) verifies the real HA flow, registered sensors, state changes during a simulated brew, and the absence of TCP requests during brewing.
+Protocol tests: `python -m pip install jura-connect==0.16.1`, then `python -m unittest discover -s tests -v`. The tests use a local simulator and never command a real appliance. The separate Linux smoke test (`python -B tests/ha_smoke.py`, with Home Assistant 2026.12.3 and jura-connect installed) verifies the real HA flow, registered sensors, state changes during simulated operations, selected notifications to a fake local target, automatic statistics retry and absence of TCP requests during brewing.
 Sources: [Juras V2 protocol](https://github.com/kykc/juras/blob/master/PROTOCOL.md), [jura-connect](https://github.com/makefu/jura-connect), [Home Assistant config flows](https://developers.home-assistant.io/docs/config_entries_config_flow_handler/). Actual V2 UDP identity and status were validated on EF1120M V01.06; authenticated real-device reads require the owner's PIN and physical pairing confirmation. No data/control writes are implemented.

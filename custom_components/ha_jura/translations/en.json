@@ -25,5 +25,22 @@
     "abort": {
       "already_configured": "This IP address is already configured."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Jura notifications",
+        "description": "Select a destination, operations and notification edges. Disabled sends nothing.",
+        "data": {
+          "notify_target": "Notification destination",
+          "notify_operations": "Drinks and maintenance operations",
+          "notify_start": "Notify when an operation starts",
+          "notify_end": "Notify when an operation ends"
+        }
+      }
+    },
+    "error": {
+      "invalid_target": "Notification destination is unavailable."
+    }
   }
 }

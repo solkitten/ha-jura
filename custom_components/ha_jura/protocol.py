@@ -6,7 +6,7 @@ from ipaddress import IPv4Address
 import socket
 
 from jura_connect import JuraClient, MachineStatus, PairingTimeout, load_profile, lookup_by_article_number
-from jura_connect.progress import ProductProgress
+from jura_connect.progress import ProductProgress, ProgressType
 
 PORT = 51515
 POLL_MAGIC = bytes.fromhex("0010A5F3")
@@ -38,6 +38,8 @@ class Status:
     reminders: tuple[str, ...] | None
     subject: str | None = None
     progress: int | None = None
+    operation_kind: str | None = None
+    operation_complete: bool = False
 
 
 def parse_status(data: bytes) -> Status:
@@ -71,19 +73,36 @@ def parse_status(data: bytes) -> Status:
             state = "idle"
         return Status(**identity, running=False, coffee_preparing=False,
                       state=state, alerts=status.active_alerts,
-                      errors=status.errors, reminders=status.process)
+                      errors=status.errors, reminders=status.process,
+                      subject="coffee_rinse" if state == "rinsing" else None,
+                      operation_kind="maintenance" if state == "rinsing" else None)
     # During a product/process UDP carries progress, not the idle alert bits.
     try:
         p = ProductProgress.parse("@TV:" + payload.hex(), profile=profile)
     except ValueError:
         return Status(**identity, running=True, coffee_preparing=None,
                       state="running", alerts=None, errors=None, reminders=None)
-    product = profile.product_by_code.get(p.item_code) if p.product else None
-    coffee = product.kind in ("C", "CM") if product else (False if p.process else None)
+    state = p.state_name.lower()
+    # State families identify maintenance even when byte 1 is missing/ambiguous.
+    process = next((name for prefix, name in (
+        ("descalify_", "descale"), ("filter_rinse_", "filter_change"),
+        ("cleaning_", "cleaning"), ("cappu_clean_", "cappu_clean"),
+    ) if state.startswith(prefix)), None)
+    product = None
+    if not process and state not in ("wifi_configuration", "aroma_preselect", "quality_assistant", "p_mode", "invalid"):
+        if p.progress_type is ProgressType.PROCESS:
+            process = p.process
+        elif p.progress_type is ProgressType.PRODUCT:
+            product = profile.product_by_code.get(p.item_code)
+    subject = process or (product.name if product else None)
+    kind = "maintenance" if process else ("drink" if product else None)
+    complete = bool((process and state.endswith("_finish")) or (product and p.is_complete))
+    coffee = (product.kind in ("C", "CM") and not complete) if product else (False if process else None)
     percent = p.percent if p.percent is not None and 0 <= p.percent <= 100 else None
     return Status(**identity, running=True, coffee_preparing=coffee,
-                  state=p.state_name.lower(), subject=p.subject, progress=percent,
-                  alerts=None, errors=None, reminders=None)
+                  state=state, subject=subject, progress=percent,
+                  alerts=None, errors=None, reminders=None, operation_kind=kind,
+                  operation_complete=complete)
 
 
 def poll_status(host: str, *, port=PORT, timeout=READ_TIMEOUT) -> Status:

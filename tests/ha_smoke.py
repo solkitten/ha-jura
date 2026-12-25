@@ -106,7 +106,51 @@ async def main():
         await hass.async_block_till_done()
         values = {s.attributes.get("friendly_name", ""):s for s in hass.states.async_all()}
         assert state("Coffee preparing") == "off"
-        print(f"PASS: HA flow, {len(values)} states, read-only counters, brew off/on/off, no TCP during brew")
+        assert state("Current operation") == "Idle"
+
+        # Configure a real HA options flow with a local fake phone action.
+        delivered = []
+        async def fake_phone(call):
+            delivered.append(call.data["message"])
+        hass.services.async_register("notify", "mobile_app_test_phone", fake_phone)
+        options = hass.config_entries.options
+        form = await options.async_init(entry.entry_id)
+        assert form["type"] is FlowResultType.FORM
+        old_runtime = entry.runtime_data
+        saved = await options.async_configure(form["flow_id"], {
+            "notify_target": "service:mobile_app_test_phone",
+            "notify_operations": ["drink:espresso", "maintenance:descale"],
+            "notify_start": True, "notify_end": True,
+        })
+        assert saved["type"] is FlowResultType.CREATE_ENTRY, saved["type"]
+        for _ in range(50):
+            await asyncio.sleep(.2)
+            if entry.runtime_data is not old_runtime:
+                break
+        await hass.async_block_till_done()
+        assert entry.runtime_data is not old_runtime
+        async def change(code=None, item=None):
+            frame[0] = packet(bytes.fromhex("000400000c000020")) if code is None else packet(bytes([code,item])+bytes(14), idle=False)
+            await entry.runtime_data.status.async_refresh()
+            await hass.async_block_till_done()
+            return {s.attributes.get("friendly_name", ""):s for s in hass.states.async_all()}
+        values = await change(0x41, 2)
+        assert state("Current operation") == "Espresso"
+        events = [s for s in hass.states.async_all("event") if s.attributes.get("friendly_name", "").endswith("Operation events")]
+        assert len(events) == 1 and events[0].attributes.get("event_type") == "operation_started"
+        await change(0x41, 2)
+        await change(0x3e, 2)
+        await change(0x3e, 2)
+        await change()
+        values = await change(0x54, 0x25)
+        assert state("Current operation") == "Descaling"
+        await change(0x56, 0x25)
+        await change()
+        await change(0x41, 3)  # Coffee is deliberately not selected.
+        await change(0x3e, 3)
+        await change()
+        assert delivered == ["Started: Espresso", "Finished: Espresso", "Started: Descaling", "Finished: Descaling"], delivered
+        print(f"PASS: HA flow, {len(values)} states, read-only counters, retry, operation events and four selected notifications")
         assert await hass.config_entries.async_unload(entry.entry_id)
     finally:
         await hass.async_stop(force=True)

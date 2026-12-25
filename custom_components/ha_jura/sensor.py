@@ -4,6 +4,7 @@ from homeassistant.const import PERCENTAGE
 from homeassistant.core import callback
 
 from .entity import JuraEntity, label
+from .operations import operation_label
 
 MAINT_LABELS = {
     "cleaning": "Cleaning", "descale": "Descaling", "filter_change": "Filter replacement",
@@ -24,7 +25,14 @@ class StatusSensor(JuraEntity, SensorEntity):
             self._attr_icon = "mdi:coffee-maker"
     @property
     def native_value(self):
-        return getattr(self.coordinator.data, self.key, None)
+        status = self.coordinator.data
+        if self.key == "subject" and status is not None:
+            if status.subject:
+                return operation_label(status.subject, self.hass.config.language)
+            if status.running:
+                return label(status.state)
+            return "Idle" if not self.hass.config.language.startswith("ru") else "Ожидание"
+        return getattr(status, self.key, None)
     @property
     def extra_state_attributes(self):
         if self.key != "state" or self.coordinator.data is None:
@@ -65,7 +73,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     profile = stats.profile
     async_add_entities([
         StatusSensor(status, entry, "state", "Machine status"),
-        StatusSensor(status, entry, "subject", "Current drink or process"),
+        StatusSensor(status, entry, "subject", "Current operation"),
         StatusSensor(status, entry, "progress", "Current progress"),
     ])
     labels = {"drinks_total": "Total drinks"}
