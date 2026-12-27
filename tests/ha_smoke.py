@@ -6,6 +6,7 @@ import shutil
 import socket
 import tempfile
 import threading
+import sys
 from homeassistant import bootstrap, loader, config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -102,6 +103,8 @@ async def main():
         values = {s.attributes.get("friendly_name", ""):s for s in hass.states.async_all()}
         assert state("Coffee preparing") == "on"
         assert state("Machine running") == "on"
+        assert state("Active rf filter") == "on"
+        assert next(s for n,s in values.items() if n.endswith("Active rf filter")).attributes["cached"] is True
         prior = len(sim.sent_commands)
         await entry.runtime_data.statistics.async_refresh()
         assert len(sim.sent_commands) == prior, "TCP request during a drink"
@@ -168,6 +171,10 @@ async def main():
         assert state("Connected") == "on"
         assert state("Machine status") == "off"
         assert state("Current operation") == "Off"
+        before_off = len(sim.sent_commands)
+        await entry.runtime_data.statistics.async_refresh()
+        assert len(sim.sent_commands) == before_off, "TCP request during switch-off delay"
+        assert state("Active rf filter") == "on"
         assert state("Total drinks") == "45"
         frame[0] = packet(bytes.fromhex("000400000c000020"))
         # Power off: no UDP reply and no TCP statistics read is possible.
@@ -181,21 +188,37 @@ async def main():
         assert state("Cleaning due") == "40"
         assert state("Espresso count") == "28"
         assert state("Filter replacement due") == "unavailable"
-        assert state("Machine status") == "offline"
+        assert state("Machine status") == "off"
         assert state("Connected") == "off"
         assert state("Statistics last read") == last_read
-        assert state("Current operation") == "unavailable"
-        assert state("Coffee preparing") == "unavailable"
+        assert state("Current operation") == "Off"
+        assert state("Coffee preparing") == "off"
+        assert state("Machine running") == "off"
+        assert state("Active rf filter") == "on"
+        assert state("Fill water") == "off"
         assert len(sim.sent_commands) == before
         # The integration must load from durable storage even while powered off.
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
         values = {s.attributes.get("friendly_name", ""):s for s in hass.states.async_all()}
+        assert state("Active rf filter") == "on", "Cached alerts lost on offline reload"
+        assert state("Fill water") == "off"
+        assert state("Current operation") == "Off"
         assert state("Total drinks") == "45", "Cached statistics lost on offline reload"
         assert state("Cleaning due") == "40"
-        assert state("Machine status") == "offline"
+        assert state("Machine status") == "off"
         assert state("Connected") == "off"
         assert state("Statistics last read") == last_read
+        assert len(sim.sent_commands) == before
+        # Read the saved flags and statistics from a totally new Python process
+        # and HA instance while the appliance remains powered off.
+        assert (config_dir / ".storage" / f"ha_jura.{entry.entry_id}.alerts").exists()
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        reboot = await asyncio.create_subprocess_exec(sys.executable, "-B", __file__,
+                                                     "--reboot-check", str(config_dir), entry.entry_id)
+        assert await reboot.wait() == 0, "Fresh Home Assistant process lost the cache"
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
         assert len(sim.sent_commands) == before
         # Power on. A status refresh must restore live data, and statistics
         # should refresh promptly instead of waiting for the normal ten minutes.
@@ -222,5 +245,38 @@ async def main():
         sim.stop()
         directory.cleanup()
 
+async def reboot_check(directory, entry_id):
+    hass = HomeAssistant(directory)
+    try:
+        loader.async_setup(hass)
+        hass.config.skip_pip = True
+        hass.config_entries = config_entries.ConfigEntries(hass, {})
+        await hass.config_entries.async_initialize()
+        await loader.async_get_custom_components(hass)
+        assert await bootstrap.async_load_base_functionality(hass)
+        assert await hass.config_entries.async_setup(entry_id)
+        await hass.async_block_till_done()
+        values = {s.attributes.get("friendly_name", ""): s for s in hass.states.async_all()}
+        def entity(label):
+            return next(s for name,s in values.items() if name.endswith(label))
+        assert entity("Total drinks").state == "45"
+        assert entity("Cleaning due").state == "40"
+        assert entity("Active rf filter").state == "on"
+        assert entity("Fill water").state == "off"
+        assert entity("Active rf filter").attributes["cached"] is True
+        assert entity("Machine status").state == "off"
+        assert entity("Machine status").attributes["state_inferred"] is True
+        assert entity("Current operation").state == "Off"
+        assert entity("Connected").state == "off"
+        assert entity("Statistics last read").state not in ("unavailable", "unknown")
+        print("PASS: fresh HA process restored persistent cache with no UDP reply")
+        assert await hass.config_entries.async_unload(entry_id)
+    finally:
+        await hass.async_stop(force=True)
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    if len(sys.argv) > 1 and sys.argv[1] == "--reboot-check":
+        asyncio.run(reboot_check(sys.argv[2], sys.argv[3]))
+    else:
+        asyncio.run(main())

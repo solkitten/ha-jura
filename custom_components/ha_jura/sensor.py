@@ -25,12 +25,16 @@ class StatusSensor(JuraEntity, SensorEntity):
             self._attr_icon = "mdi:coffee-maker"
     @property
     def available(self):
-        return self.key == "state" or super().available
+        return True
 
     @property
     def native_value(self):
         if not self.coordinator.last_update_success:
-            return "offline" if self.key == "state" else None
+            if self.key == "state":
+                return "off"
+            if self.key == "subject":
+                return "Выключена" if self.hass.config.language.startswith("ru") else "Off"
+            return None
         status = self.coordinator.data
         if self.key == "subject" and status is not None:
             if status.state == "off":
@@ -43,10 +47,17 @@ class StatusSensor(JuraEntity, SensorEntity):
         return getattr(status, self.key, None)
     @property
     def extra_state_attributes(self):
-        if self.key != "state" or not self.coordinator.last_update_success or self.coordinator.data is None:
+        if self.key != "state":
             return None
+        if not self.coordinator.last_update_success:
+            return {"state_inferred": True, "connected": False,
+                    "active_alerts": self.coordinator.last_alerts, "alerts_cached": True}
         value = self.coordinator.data
-        return {"active_alerts": value.alerts, "errors": value.errors,
+        if value is None:
+            return None
+        return {"state_inferred": False, "connected": True,
+                "active_alerts": self.coordinator.last_alerts,
+                "alerts_cached": self.coordinator.alerts_cached, "errors": value.errors,
                 "maintenance_reminders": value.reminders, "article_number": value.article}
 
 

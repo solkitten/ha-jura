@@ -22,6 +22,19 @@ class StatusCoordinator(DataUpdateCoordinator):
                          name="Jura live status", update_interval=STATUS_INTERVAL)
         self.host = entry.data[CONF_HOST]
         self.profile = profile
+        self.store = Store(hass, 1, alerts_storage_key(entry))
+        self.last_alerts = None
+        self.last_alerts_saved_at = None
+
+    async def async_restore(self):
+        cached = await self.store.async_load()
+        if cached is not None:
+            self.last_alerts = tuple(cached["alerts"])
+            self.last_alerts_saved_at = cached["saved_at"]
+
+    @property
+    def alerts_cached(self):
+        return not self.last_update_success or self.data is None or self.data.alerts is None
 
     async def _async_update_data(self):
         try:
@@ -30,6 +43,13 @@ class StatusCoordinator(DataUpdateCoordinator):
             raise UpdateFailed("Jura status unavailable") from None
         if status.profile_code != self.profile.code:
             raise UpdateFailed("Jura model at configured IP changed")
+        if status.alerts is not None and status.alerts != self.last_alerts:
+            # Progress frames lack the alert bank. Keep the last actual bank,
+            # and write only when it changes so idle polling does not churn disk.
+            self.last_alerts = status.alerts
+            self.last_alerts_saved_at = dt_util.utcnow().isoformat()
+            await self.store.async_save({"alerts": list(status.alerts),
+                                         "saved_at": self.last_alerts_saved_at})
         return status
 
 
@@ -55,7 +75,7 @@ class StatsCoordinator(DataUpdateCoordinator):
             live = await self.hass.async_add_executor_job(poll_status, self.entry.data[CONF_HOST])
             if live.profile_code != self.entry.data[CONF_PROFILE]:
                 raise UpdateFailed("Jura model at configured IP changed")
-            if live.running or live.state in ("heating", "rinsing"):
+            if live.running or live.state in ("heating", "rinsing", "off"):
                 # V2 still reports wifi_configuration immediately after pairing.
                 # Retry shortly instead of leaving counters empty for 10 minutes.
                 self.update_interval = STATS_RETRY_INTERVAL
@@ -81,6 +101,10 @@ class StatsCoordinator(DataUpdateCoordinator):
             raise UpdateFailed("Jura statistics unavailable") from None
 
 
+def alerts_storage_key(entry):
+    return f"{DOMAIN}.{entry.entry_id}.alerts"
+
+
 def statistics_storage_key(entry):
     return f"{DOMAIN}.{entry.entry_id}.statistics"
 
@@ -95,5 +119,6 @@ async def make_runtime(hass, entry):
     profile = await hass.async_add_executor_job(load_profile, entry.data[CONF_PROFILE])
     status = StatusCoordinator(hass, entry, profile)
     statistics = StatsCoordinator(hass, entry, profile, status)
+    await status.async_restore()
     await statistics.async_restore()
     return Runtime(status, statistics)
