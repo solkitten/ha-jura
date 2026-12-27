@@ -13,6 +13,11 @@ class JuraOperationEvent(JuraEntity, EventEntity):
         super().__init__(coordinator, entry, "operation_event", "Operation events")
         self.entry_id = entry.entry_id
 
+    @property
+    def available(self):
+        # The event receiver remains available while the appliance is off.
+        return True
+
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
 

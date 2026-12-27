@@ -79,6 +79,8 @@ async def main():
             assert len(matching) == 1, (label, [(x.entity_id,x.state) for x in matching],list(values))
             return matching[0].state
         assert state("Total drinks") == "unavailable"
+        assert state("Descaling due") == "unavailable"
+        assert state("Operation events") == "unknown"
         assert state("Machine status") == "wifi_configuration"
         assert not any(raw.decode("ascii").strip().startswith(("@TG:", "@TR:")) for raw in sim.sent_commands)
         assert entry.runtime_data.statistics.update_interval.total_seconds() == 15, "Busy startup must schedule a prompt retry"
@@ -92,7 +94,7 @@ async def main():
         assert state("Total drinks") == "45", "No automatic statistics after pairing ended"
         assert entry.runtime_data.statistics.update_interval.total_seconds() == 600
         assert state("Cleaning due") == "40"
-        assert state("Filter replacement due") == "unavailable"
+        assert state("Filter replacement due") == "unknown"
         assert state("Espresso count") == "28"
         assert state("Machine status") == "ready"
         assert state("Coffee preparing") == "off"
@@ -163,6 +165,15 @@ async def main():
         cached = json.loads((config_dir / ".storage" / f"ha_jura.{entry.entry_id}.statistics").read_text())
         assert cached["data"]["values"]["drinks_total"] == 45
         assert set(cached["data"]) == {"values", "last_read"}
+        # The maintenance bank can stop reporting descaling after filter activation.
+        assert state("Descaling due") == "20"
+        sim.config.maint_percent = bytes([40, 0xFF, 0xFF])
+        await entry.runtime_data.statistics.async_refresh()
+        await hass.async_block_till_done()
+        values = {s.attributes.get("friendly_name", ""):s for s in hass.states.async_all()}
+        last_read = state("Statistics last read")
+        last_event = state("Operation events")
+        assert last_event not in ("unavailable", "unknown")
         # The E8 initially answers UDP after physical switch-off.
         frame[0] = packet(bytes.fromhex("0000000004010020"))
         await entry.runtime_data.status.async_refresh()
@@ -187,7 +198,11 @@ async def main():
         assert state("Total drinks") == "45", "Statistics disappeared when Jura went offline"
         assert state("Cleaning due") == "40"
         assert state("Espresso count") == "28"
-        assert state("Filter replacement due") == "unavailable"
+        # Missing percentages and a native event receiver must not become unavailable.
+        assert state("Filter replacement due") == "unknown"
+        assert state("Descaling due") == "unknown"
+        assert next(s for n,s in values.items() if n.endswith("Descaling due")).attributes["not_applicable"] is True
+        assert state("Operation events") == last_event
         assert state("Machine status") == "off"
         assert state("Connected") == "off"
         assert state("Statistics last read") == last_read
@@ -209,6 +224,8 @@ async def main():
         assert state("Machine status") == "off"
         assert state("Connected") == "off"
         assert state("Statistics last read") == last_read
+        assert state("Descaling due") == "unknown"
+        assert state("Operation events") == last_event
         assert len(sim.sent_commands) == before
         # Read the saved flags and statistics from a totally new Python process
         # and HA instance while the appliance remains powered off.
@@ -222,6 +239,7 @@ async def main():
         assert len(sim.sent_commands) == before
         # Power on. A status refresh must restore live data, and statistics
         # should refresh promptly instead of waiting for the normal ten minutes.
+        sim.config.maint_percent = bytes([40, 25, 30])
         online.set()
         await entry.runtime_data.status.async_refresh()
         for _ in range(100):
@@ -234,6 +252,9 @@ async def main():
         assert state("Machine status") == "ready"
         assert state("Total drinks") == "45"
         assert len(sim.sent_commands) > before, "No statistics refresh on reconnection"
+        assert state("Descaling due") == "30"
+        assert state("Filter replacement due") == "25"
+        assert next(s for n,s in values.items() if n.endswith("Descaling due")).attributes["not_applicable"] is False
         assert delivered == ["Started: Espresso", "Finished: Espresso", "Started: Descaling", "Finished: Descaling"], delivered
         print(f"PASS: HA flow, {len(values)} states, read-only counters, retry, notifications, durable offline cache and reconnection")
         assert await hass.config_entries.async_unload(entry.entry_id)
@@ -269,6 +290,8 @@ async def reboot_check(directory, entry_id):
         assert entity("Current operation").state == "Off"
         assert entity("Connected").state == "off"
         assert entity("Statistics last read").state not in ("unavailable", "unknown")
+        assert entity("Descaling due").state == "unknown"
+        assert entity("Operation events").state != "unavailable"
         print("PASS: fresh HA process restored persistent cache with no UDP reply")
         assert await hass.config_entries.async_unload(entry_id)
     finally:

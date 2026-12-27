@@ -79,11 +79,20 @@ class StatisticSensor(JuraEntity, SensorEntity):
 
     @property
     def available(self):
-        return self.native_value is not None
+        return self.native_value is not None or (
+            self.key.endswith("_percent") and self.coordinator.last_read is not None
+        )
 
     @property
     def native_value(self):
         return (self.coordinator.data or {}).get(self.key)
+
+    @property
+    def extra_state_attributes(self):
+        if self.key.endswith("_percent") and self.coordinator.last_read is not None:
+            # The maintenance bank was received, but some slots are not applicable.
+            return {"not_applicable": self.native_value is None}
+        return None
 
 
 class StatisticsTimestampSensor(JuraEntity, SensorEntity):
