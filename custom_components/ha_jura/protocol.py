@@ -61,19 +61,22 @@ def parse_status(data: bytes) -> Status:
         if len(payload) < 7:
             raise InvalidPacket("Truncated idle status")
         status = MachineStatus.parse("@TF:" + payload.hex(), profile=profile)
-        if status.errors:
+        errors = tuple(error for error in status.errors if error != "switch_off_delay_active")
+        if errors:
             state = "needs_attention"
         elif "heating_up" in status.active_alerts:
             state = "heating"
         elif "coffee_rinsing" in status.active_alerts:
             state = "rinsing"
+        elif "switch_off_delay_active" in status.active_alerts:
+            state = "off"
         elif "coffee_ready" in status.active_alerts:
             state = "ready"
         else:
             state = "idle"
         return Status(**identity, running=False, coffee_preparing=False,
                       state=state, alerts=status.active_alerts,
-                      errors=status.errors, reminders=status.process,
+                      errors=errors, reminders=status.process,
                       subject="coffee_rinse" if state == "rinsing" else None,
                       operation_kind="maintenance" if state == "rinsing" else None)
     # During a product/process UDP carries progress, not the idle alert bits.

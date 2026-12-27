@@ -33,6 +33,8 @@ class StatusSensor(JuraEntity, SensorEntity):
             return "offline" if self.key == "state" else None
         status = self.coordinator.data
         if self.key == "subject" and status is not None:
+            if status.state == "off":
+                return "Выключена" if self.hass.config.language.startswith("ru") else "Off"
             if status.subject:
                 return operation_label(status.subject, self.hass.config.language)
             if status.running:

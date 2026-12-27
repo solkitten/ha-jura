@@ -160,6 +160,16 @@ async def main():
         cached = json.loads((config_dir / ".storage" / f"ha_jura.{entry.entry_id}.statistics").read_text())
         assert cached["data"]["values"]["drinks_total"] == 45
         assert set(cached["data"]) == {"values", "last_read"}
+        # The E8 initially answers UDP after physical switch-off.
+        frame[0] = packet(bytes.fromhex("0000000004010020"))
+        await entry.runtime_data.status.async_refresh()
+        await hass.async_block_till_done()
+        values = {s.attributes.get("friendly_name", ""):s for s in hass.states.async_all()}
+        assert state("Connected") == "on"
+        assert state("Machine status") == "off"
+        assert state("Current operation") == "Off"
+        assert state("Total drinks") == "45"
+        frame[0] = packet(bytes.fromhex("000400000c000020"))
         # Power off: no UDP reply and no TCP statistics read is possible.
         online.clear()
         before = len(sim.sent_commands)

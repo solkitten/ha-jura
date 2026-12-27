@@ -29,6 +29,14 @@ class ProtocolTests(unittest.TestCase):
         self.assertFalse(stat.running)
         self.assertFalse(stat.coffee_preparing)
 
+    def test_power_off_delay_is_off_not_error(self):
+        # Captured E8 (ED) idle UDP payload seven minutes after switch-off.
+        stat = parse_status(packet(bytes.fromhex("0000000004010020")))
+        self.assertIn("switch_off_delay_active", stat.alerts)
+        self.assertEqual(stat.state, "off")
+        self.assertNotIn("switch_off_delay_active", stat.errors)
+        self.assertFalse(stat.running)
+
     def test_progress(self):
         stat = parse_status(packet(bytes.fromhex("4102") + bytes(14), idle=False))
         self.assertTrue(stat.running)

@@ -32,7 +32,7 @@ class AlertSensor(JuraEntity, BinarySensorEntity):
     def __init__(self, coordinator, entry, name, severity):
         super().__init__(coordinator, entry, f"alert_{name}", label(name))
         self.alert_name = name
-        if severity in ("error", "process"):
+        if severity in ("error", "process") and name != "switch_off_delay_active":
             self._attr_device_class = BinarySensorDeviceClass.PROBLEM
     @property
     def available(self):
